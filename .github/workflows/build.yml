@@ -1,118 +1,231 @@
-name: build-hummer-susfs-kernel
-
-# Manual trigger only. Builds the crDroid 17.0 kernel for hummer (PKR110)
-# from the exact source commit of the running stock crDroid kernel,
-# with KernelSU (built-in, tag v3.3.1) and SuSFS v2.3.0 integrated.
+name: Build crDroid 13 hummer FinaSU + SUSFS
 
 on:
   workflow_dispatch:
+    inputs:
+      boot_img_url:
+        description: "crDroid 官方 YYYYMMDD-boot.img 下载直链"
+        required: true
+        default: "https://sourceforge.net/projects/crdroid/files/hummer/13.x/recovery/20261130-boot.img/download"
+      finasu_tag:
+        description: "LyraVoid/FinaSU 版本 tag"
+        required: true
+        default: "v2.0.5"
+      susfs_commit:
+        description: "simonpunk/susfs4ksu (gki-android15-6.6) 官方验证 commit"
+        required: true
+        default: "ec03d0c73b821afa1d5037d6d493216f59744fcb"
+      kernel_branch:
+        description: "crDroid sm8750 内核分支"
+        required: true
+        default: "17.0"
+
+permissions:
+  contents: read
+  actions: read
 
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 180
     defaults:
       run:
         shell: bash
     steps:
-      - name: Checkout this repo (device.config)
+      - name: Checkout repo
         uses: actions/checkout@v4
 
       - name: Install build dependencies
         run: |
           set -euxo pipefail
-          sudo apt-get update
-          sudo apt-get install -y bc bison flex libssl-dev libelf-dev dwarves zip git curl xz-utils build-essential
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            apksigner bc bison build-essential curl dwarves flex git \
+            libelf-dev libssl-dev openssl python3 xz-utils zip
 
-      - name: Fetch LLVM 22 toolchain
+      - name: Download crDroid boot.img & extract commit + config
         run: |
           set -euxo pipefail
-          curl -fL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/llvm.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.0/LLVM-22.1.0-Linux-X64.tar.xz"
+          mkdir -p ws artifacts _debug
+          curl -fSL --retry 5 "${{ inputs.boot_img_url }}" -o ws/stock-boot.img
+
+          python3 - <<'EOF'
+          import gzip, os, re
+
+          data = open("ws/stock-boot.img", "rb").read()
+          m = re.search(rb"Linux version (\d+\.\d+\.\d+)(-4k-g([0-9a-f]+))", data)
+          assert m, "Failed to parse Linux version from boot.img"
+          kver, localver, commit = m.group(1).decode(), m.group(2).decode(), m.group(3).decode()
+          full_release = kver + localver
+
+          idx = data.find(b"IKCFG_ST")
+          end = data.find(b"IKCFG_ED", idx)
+          assert idx != -1 and end != -1, "IKCONFIG not found in boot.img"
+          open("ws/stock.config", "wb").write(gzip.decompress(data[idx + 8 : end]))
+
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write(f"KERNEL_RELEASE={full_release}\n")
+              env.write(f"KERNEL_LOCALVERSION={localver}\n")
+              env.write(f"KERNEL_COMMIT={commit}\n")
+          print(f"Detected crDroid kernel: {full_release} (commit {commit})")
+          EOF
+
+      - name: Cache LLVM 22.1.0 toolchain
+        id: llvm-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/llvm
+          key: llvmorg-22.1.0-linux-x64
+
+      - name: Download LLVM 22.1.0 if not cached
+        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euxo pipefail
+          curl -fL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/llvm.tar.xz \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.0/LLVM-22.1.0-Linux-X64.tar.xz"
           mkdir -p "$HOME/llvm"
           tar -xJf /tmp/llvm.tar.xz --no-same-owner -C "$HOME/llvm" --strip-components=1
-          "$HOME/llvm/bin/clang" --version | head -2
+          rm -f /tmp/llvm.tar.xz
+          "$HOME/llvm/bin/clang" --version | head -n 2
 
-      - name: Fetch pinned kernel sources
+      - name: Download FinaSU Manager APK & derive signature
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euxo pipefail
-          mkdir -p ws
-          git clone https://github.com/crdroidandroid/android_kernel_oneplus_sm8750 -b 17.0 ws/common
-          git -C ws/common checkout 48baf0c723f8d6d1efa4db9d2cb5ad6df83ab976
+          gh release download "${{ inputs.finasu_tag }}" \
+            --repo LyraVoid/FinaSU --pattern "*.apk" --dir artifacts
+          APK="$(ls artifacts/*.apk | head -n 1)"
+          apksigner verify --print-certs-pem "$APK" | openssl x509 -outform DER -out ws/manager.der
+          test -s ws/manager.der
+          SIZE_HEX="$(printf '0x%04x' "$(stat -c%s ws/manager.der)")"
+          CERT_HASH="$(sha256sum ws/manager.der | awk '{print $1}')"
+          echo "FINASU_CERT_SIZE=${SIZE_HEX}" >> "$GITHUB_ENV"
+          echo "FINASU_CERT_HASH=${CERT_HASH}" >> "$GITHUB_ENV"
+          echo "FinaSU Manager APK: $APK (size=${SIZE_HEX}, sha256=${CERT_HASH})"
+
+      - name: Fetch crDroid sm8750 kernel at exact commit
+        run: |
+          set -euxo pipefail
+          git clone --branch "${{ inputs.kernel_branch }}" --single-branch \
+            https://github.com/crdroidandroid/android_kernel_oneplus_sm8750.git ws/common
+          git -C ws/common checkout "${KERNEL_COMMIT}"
           rm -rf ws/common/.git
-          # ^ remove git metadata so setlocalversion does not append a "+" to the
-          #   kernel release string; release must stay 6.6.144-4k-g48baf0c723f8
-          git clone https://github.com/crdroidandroid/android_kernel_oneplus_sm8750-modules -b 17.0 ws/sm8750-modules
-          git -C ws/sm8750-modules checkout 204b190250343259fc7925c6f50a9365b2bff629
-          git clone https://github.com/crdroidandroid/android_kernel_oneplus_sm8750-devicetrees -b 17.0 ws/sm8750-devicetrees
-          git -C ws/sm8750-devicetrees checkout 2f46fad8ad309266de2405666016f8e0679883d5
-          head -4 ws/common/Makefile
+          rm -f ws/common/android/abi_gki_protected_exports_* || true
 
-      - name: Integrate KernelSU v3.3.1 (built-in)
-        working-directory: ${{ github.workspace }}/ws/common
+      - name: Integrate FinaSU (built-in)
+        working-directory: ws/common
         run: |
           set -euxo pipefail
-          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s v3.3.1
+          curl -fSL "https://raw.githubusercontent.com/LyraVoid/FinaSU/${{ inputs.finasu_tag }}/kernel/setup.sh" \
+            | bash -s "${{ inputs.finasu_tag }}"
           test -e drivers/kernelsu/Kconfig
-          ls KernelSU/kernel | head
 
-      - name: Integrate SuSFS v2.3.0
+      - name: Integrate SUSFS v2.4.0 (kernel side only)
         run: |
           set -euxo pipefail
-          git clone https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android15-6.6 ws/susfs
-          git -C ws/susfs checkout 2d11d711de80f0f749b3055f8da8f7b9682454e4
-          grep -m1 SUSFS_VERSION ws/susfs/kernel_patches/include/linux/susfs.h
-          cp ws/susfs/kernel_patches/fs/susfs.c ws/common/fs/
-          cp ws/susfs/kernel_patches/include/linux/susfs.h ws/susfs/kernel_patches/include/linux/susfs_def.h ws/common/include/linux/
-          cd ws/common
-          patch -p1 < ../susfs/kernel_patches/50_add_susfs_in_gki-android15-6.6.patch
-          cd KernelSU
-          patch -p1 < ../../susfs/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch
+          git clone --branch gki-android15-6.6 --single-branch \
+            https://gitlab.com/simonpunk/susfs4ksu.git ws/susfs
+          git -C ws/susfs checkout "${{ inputs.susfs_commit }}"
+          cp -af ws/susfs/kernel_patches/fs/. ws/common/fs/
+          cp -af ws/susfs/kernel_patches/include/linux/. ws/common/include/linux/
 
-      - name: Configure (device config + KSU + SuSFS)
-        working-directory: ${{ github.workspace }}/ws/common
+          cd ws/common
+          if [ -f "${GITHUB_WORKSPACE}/patches/50_susfs_crdroid.patch" ]; then
+            PATCH_FILE="${GITHUB_WORKSPACE}/patches/50_susfs_crdroid.patch"
+          else
+            PATCH_FILE="../susfs/kernel_patches/50_add_susfs_in_gki-android15-6.6.patch"
+          fi
+
+          set +e
+          patch -p1 -N -F 3 < "$PATCH_FILE" 2>&1 | tee ../../_debug/susfs-patch.log
+          rc=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$rc" -ne 0 ]; then
+            find . -name '*.rej' -print0 | while IFS= read -r -d '' rej; do
+              cp -f "$rej" "../../_debug/$(echo "$rej" | sed 's#^\./##; s#/#_#g')"
+            done
+            echo "::error::SUSFS patch failed (rc=$rc); inspect _debug/ in artifacts."
+            exit "$rc"
+          fi
+
+      - name: Configure kernel (.config + FinaSU SUSFS Inline + lock vermagic)
+        working-directory: ws/common
         run: |
           set -euxo pipefail
           export PATH="$HOME/llvm/bin:$PATH"
-          cp "${{ github.workspace }}/device.config" .config
-          printf "CONFIG_KSU=y\nCONFIG_KSU_SUSFS=y\n" >> .config
-          sed -i 's/^CONFIG_LOCALVERSION_AUTO=y/# CONFIG_LOCALVERSION_AUTO is not set/' .config
-          sed -i 's/^CONFIG_LOCALVERSION="-4k"/CONFIG_LOCALVERSION="-4k-g48baf0c723f8"/' .config
+          cp ../stock.config .config
+
+          scripts/config --file .config \
+            --set-str LOCALVERSION "${KERNEL_LOCALVERSION}" \
+            --disable LOCALVERSION_AUTO \
+            --enable KSU \
+            --enable KPROBES \
+            --enable KALLSYMS_ALL \
+            --enable EXT4_FS \
+            --enable HEADERS_INSTALL \
+            --enable KSU_SUSFS \
+            --enable KSU_HOOK_SUSFS_INLINE \
+            --enable KSU_SUSFS_ENABLE_LOG \
+            --enable TMPFS_XATTR \
+            --enable TMPFS_POSIX_ACL
+
           make ARCH=arm64 LLVM=1 olddefconfig
-          grep -E "^CONFIG_KSU=y" .config
-          grep -E "^CONFIG_KSU_SUSFS=y" .config
-          echo "SUSFS options enabled: $(grep -c '^CONFIG_KSU_SUSFS.*=y' .config)"
-          echo "kernelrelease: $(make -s ARCH=arm64 LLVM=1 kernelrelease)"
+
+          grep -q '^CONFIG_KSU=y' .config
+          grep -q '^CONFIG_KSU_SUSFS=y' .config
+          grep -q '^CONFIG_KSU_HOOK_SUSFS_INLINE=y' .config
+          ! grep -qE '^CONFIG_(ZRAM|ZSMALLOC)=y' .config
+          test "$(make -s ARCH=arm64 LLVM=1 kernelrelease)" = "${KERNEL_RELEASE}"
+          grep -E '^CONFIG_(KSU|KSU_SUSFS|KSU_HOOK_|LOCALVERSION|ZRAM|ZSMALLOC)' .config | tee ../../_debug/final-config.txt
 
       - name: Build kernel Image
-        working-directory: ${{ github.workspace }}/ws/common
+        working-directory: ws/common
         run: |
           set -euxo pipefail
           export PATH="$HOME/llvm/bin:$PATH"
-          make ARCH=arm64 LLVM=1 -j"$(nproc)" Image
-          ls -lh arch/arm64/boot/Image
-          strings arch/arm64/boot/Image | grep -m1 "Linux version"
-          strings arch/arm64/boot/Image | grep -im2 "susfs" || true
+          make ARCH=arm64 LLVM=1 headers_install
+          make -j"$(nproc)" ARCH=arm64 LLVM=1 \
+            KSU_REQUIRE_PREINIT=1 \
+            KSU_EXPECTED_SIZE2="${FINASU_CERT_SIZE}" \
+            KSU_EXPECTED_HASH2="${FINASU_CERT_HASH}" \
+            KSU_SECOND_SIGNATURE_RELEASE=1 \
+            Image 2>&1 | tee ../../_debug/build.log
 
-      - name: Package AnyKernel3 zip
+          strings arch/arm64/boot/Image | grep -m1 "Linux version" | grep -F "${KERNEL_RELEASE}"
+
+      - name: Repack boot-finasu.img (Boot Header v4)
         run: |
           set -euxo pipefail
-          git clone --depth=1 https://github.com/osm0sis/AnyKernel3 ak3
-          cp ws/common/arch/arm64/boot/Image ak3/Image
-          cd ak3
-          sed -i 's/^device.name1=.*/device.name1=hummer/' anykernel.sh
-          sed -i 's/^device.name2=.*/device.name2=PKR110/' anykernel.sh
-          sed -i 's/^device.name3=.*/device.name3=/' anykernel.sh
-          sed -i 's/^device.name4=.*/device.name4=/' anykernel.sh
-          sed -i 's/^device.name5=.*/device.name5=/' anykernel.sh
-          sed -i 's|^BLOCK=.*|BLOCK=/dev/block/by-name/boot;|' anykernel.sh
-          sed -i 's|^IS_SLOT_DEVICE=.*|IS_SLOT_DEVICE=1;|' anykernel.sh
-          rm -rf .git
-          zip -r9 "${{ github.workspace }}/AK3-hummer-crdroid17-ksu-susfs.zip" .
-          ls -lh "${{ github.workspace }}/AK3-hummer-crdroid17-ksu-susfs.zip"
+          python3 - <<'EOF'
+          import struct
 
-      - name: Upload artifact
+          stock = bytearray(open("ws/stock-boot.img", "rb").read())
+          new_kernel = open("ws/common/arch/arm64/boot/Image", "rb").read()
+          magic, old_ksize, rsize, os_ver, hdr_size = struct.unpack("<8sIIII", stock[:24])
+          hdr_ver, = struct.unpack("<I", stock[40:44])
+          assert magic == b"ANDROID!" and hdr_ver == 4 and rsize == 0
+          assert 4096 + len(new_kernel) <= len(stock)
+
+          out = bytearray(len(stock))
+          out[:4096] = stock[:4096]
+          struct.pack_into("<I", out, 8, len(new_kernel))
+          out[4096 : 4096 + len(new_kernel)] = new_kernel
+          open("artifacts/boot-finasu.img", "wb").write(out)
+          print(f"Repacked OK: {old_ksize} -> {len(new_kernel)} bytes")
+          EOF
+
+          sha256sum artifacts/boot-finasu.img | tee artifacts/boot-finasu.img.sha256
+          cp ws/common/arch/arm64/boot/Image artifacts/Image
+          cp ws/common/.config artifacts/final.config
+
+      - name: Upload artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: AK3-hummer-kernel
-          path: AK3-hummer-crdroid17-ksu-susfs.zip
-          if-no-files-found: error
+          name: crdroid-hummer-finasu-${{ inputs.finasu_tag }}-${{ env.KERNEL_RELEASE || 'failed' }}
+          path: |
+            artifacts/
+            _debug/
+          retention-days: 14

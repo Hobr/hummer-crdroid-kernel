@@ -1,65 +1,63 @@
-# Hummer Kernel (GKI 6.6)
+# Hummer crDroid 13 Kernel (FinaSU + SUSFS)
 
-[![Build Kernel](https://github.com/WZL203/hummer-kernel/actions/workflows/build.yml/badge.svg)](https://github.com/WZL203/hummer-kernel/actions)
-[![License: GPL-2.0](https://img.shields.io/badge/License-GPL%202.0-blue.svg)](https://opensource.org/licenses/GPL-2.0)
-[![Android](https://img.shields.io/badge/Android-17-green.svg)](https://www.android.com/)
+面向 OnePlus Ace 5 Pro（`hummer` / `PKR110`）**crDroid 13（Android 17）** 的自定义内核构建仓库，基于 `crdroidandroid/android_kernel_oneplus_sm8750`（`17.0` 分支）源码构建，内置集成 **FinaSU**（SUSFS Inline 后端）与 **SUSFS v2.4.0**。
 
-面向 OnePlus Ace 5 Pro（hummer / PKR110）的自定义内核，基于 LineageOS 24.0 官方内核树构建，集成 FinaSU 与 SUSFS，兼顾系统稳定性与运行效率。
-
-> [!IMPORTANT]
-> **本内核仅适用于 LineageOS 24.0（Android 17）。** crDroid、ColorOS 等其他系统请勿刷入——上一版收到的"用不了"反馈多源于底包与系统不匹配，本版起底包与 LineageOS 严格对齐。
+> **适用范围提醒**
+>
+> - 本仓库仅面向 **crDroid 13 (`17.0`)**；ColorOS / OxygenOS / LineageOS 请勿混刷。
+> - 工作流会自动从你提供的官方 `YYYYMMDD-boot.img` 提取精确 commit、完整 `.config` 与 `vermagic`，确保与 ROM 内置的 `vendor_dlkm` 外置驱动模块完全兼容。
 
 ---
 
-## 📌 项目特性
+## 核心特性
 
-- **LineageOS 官方底包**：基于 LineageOS `android_kernel_oneplus_sm8750` 的 `lineage-24.0` 分支最新提交构建，跟随上游维护节奏更新。
-- **4K 页面对齐**：采用标准 4KB 内存分页大小（Page Size），保障针对非 16K 环境的深度兼容性。
-- **Root 方案（FinaSU）**：内置编译 FinaSU v2.0.2（33394），自带 FolkZygisk、Sui 与 NoMount（VFS 路径重定向）引擎，无需额外模块。
-- **隐蔽增强 (SUSFS)**：集成 SUSFS v2.4.0 内核层补丁，采用 SUSFS Inline 钩子后端，全部子功能开启，消除挂载特征、隐藏敏感路径并协助通过严苛的应用环境检测。
-- **规范的内核标识**：版本串与构建信息与官方构建保持一致格式（`6.6.144-4k-g01ee97578159`，`nobody@android-build`）。
-
----
-
-## ⚙️ 编译规格
-
-| 配置项 | 规格说明 |
-| :--- | :--- |
-| **内核基线** | LineageOS 24.0 内核树（Linux 6.6.144） |
-| **内核版本串** | `6.6.144-4k-g01ee97578159` |
-| **目标架构** | `aarch64` / `arm64` |
-| **Page Size** | 4 KB (`CONFIG_ARM64_4K_PAGES=y`) |
-| **工具链** | Clang / LLVM 22 |
-| **核心组件** | FinaSU v2.0.2（内置，SUSFS Inline）+ SUSFS v2.4.0 |
+- **精确底包对齐**：自动解析 crDroid 官方 `boot.img`，锁定对应的源码 commit 与 `UTS_RELEASE`（例如 `6.6.144-4k-g1b8fd033a51e`）。
+- **Root 方案（FinaSU v2.0.5 Built-In）**：集成 [LyraVoid/FinaSU](https://github.com/LyraVoid/FinaSU)，采用 `CONFIG_KSU_HOOK_SUSFS_INLINE=y` 后端，自带 FolkZygisk、Sui 与 NoMount；构建时自动从官方 Release APK 提取证书签名注入内核。
+- **隐蔽增强（SUSFS v2.4.0）**：集成 `simonpunk/susfs4ksu`（`gki-android15-6.6`）内核侧补丁，开启全部 SUSFS 子选项。
+- **无损重打包输出**：直接基于 Boot Header v4 重打包为 `boot-finasu.img`，支持 `fastboot flash boot` 直接刷入，不依赖第三方 Recovery。
 
 ---
 
-## 📦 刷入指南
+## 如何使用（GitHub Actions 自动构建）
 
-> [!WARNING]
-> 刷入第三方内核具有一定风险。在执行任何刷写操作前，请务必备份当前设备的 `boot` 分区镜像。
-> 刷入前请核对：设置 → 关于手机 → 内核版本应以 `6.6.144-4k` 开头；若完整版本串与 `6.6.144-4k-g01ee97578159` 不一致，请先在 Issues 反馈再刷。
-
-### 方式一：通过 FinaSU 管理器（推荐）
-1. 在 [Releases](../../releases) 页面下载最新构建的 `AK3-*.zip` 刷机包。
-2. 打开 FinaSU 管理器，进入「刷入」页面，点击「刷入 AnyKernel3 ZIP」，选取下载的 zip 刷机包，刷入完成后重启设备。
-
-### 方式二：通过 Kernel Flasher / ReKernelFlasher
-1. 在 [Releases](../../releases) 页面下载最新构建的 `AK3-*.zip` 刷机包。
-2. 打开具备 Root 权限的内核刷写工具，选取下载的 zip 刷机包进行刷入并重启设备。
-
-### 方式三：通过 Recovery
-1. 设备重启至支持的三方 Recovery 界面。
-2. 选择下载的 `AK3-*.zip` 刷入并重启设备。
-
-### 管理器（必读）
-内核配套 **FinaSU v2.0.2（33394）官方管理器 APK**，请从 Releases 一并下载安装。v2.0.2 起管理器要求新版驱动（uapi 7），**只升级管理器、不刷新版内核会提示「需要新内核」**，请内核与管理器成套更新。
+1. 打开仓库的 **Actions → Build crDroid 13 hummer FinaSU + SUSFS → Run workflow**。
+2. 填入参数：
+   - **`boot_img_url`**：填入当前所运行 crDroid 版本的官方 `YYYYMMDD-boot.img` 下载链接（如 `20261130-boot.img`）。
+   - **`finasu_tag`**：默认 `v2.0.5`（工作流会自动下载同版本配套 APK 并计算签名）。
+   - **`susfs_commit`**：默认使用 FinaSU 官方验证过的 `simonpunk/susfs4ksu` 提交。
+   - **`kernel_branch`**：默认 `17.0`。
+3. 构建完成后，下载 Artifact 压缩包，里面包含：
+   - `artifacts/boot-finasu.img`（及 `.sha256`、`Image`、`final.config`）
+   - `artifacts/FinaSU_*.apk`（与本次内核签名严格配对的管理器）
+   - `_debug/`（编译日志及补丁日志）
 
 ---
 
-## 📝 版本历史
+## 刷入与回滚
 
-- **v4.2（2026-12-12）**：FinaSU 驱动升至 v2.0.2（33394，uapi 7），内核基线不变；AK3 刷机包工具换 arm64 版并补 OP60EBL1 设备名，真机实测刷入通过。
+### 刷入步骤（不丢失任何数据）
 
-- **finasu-v1.7.0（2026-11-23）**：底包由 crDroid 内核树换为 LineageOS 24 内核树；KernelSU 官方版换为 FinaSU v1.7.0 内置 + SUSFS Inline；SUSFS v2.3.0 升至 v2.4.0。
-- **6.6（2026-10-15）**：crDroid 底包 + KernelSU v3.3.1 内置 + SuSFS v2.3.0（已停更，见 Releases）。
+1. 电脑进入 Fastboot 刷入内核：
+
+   ```bash
+   fastboot flash boot boot-finasu.img
+   fastboot reboot
+   ```
+
+2. 开机后安装同次 Artifact 压缩包内的 `FinaSU_*.apk`，确认内核驱动与模块正常。
+
+### 救砖回滚
+
+若刷入后出现无法开机或驱动异常，进入 Fastboot 刷回原版 crDroid `YYYYMMDD-boot.img` 即可无损恢复：
+
+```bash
+fastboot flash boot 20261130-boot.img
+fastboot reboot
+```
+
+---
+
+## 后续 OTA 与补丁冲突说明
+
+- 每次 crDroid 月度 OTA 升级后，只需将新版 `YYYYMMDD-boot.img` 链接填入 Actions 重新运行一遍，下载新生成的 `boot-finasu.img` 刷入即可。
+- 若未来 crDroid 内核更新导致上游 `50_add_susfs_in_gki-android15-6.6.patch` 出现 hunk 冲突，可下载失败构建中的 `_debug/` 排错（含 `.rej` 文件），手工解决冲突后将完整补丁保存为仓库中的 `patches/50_susfs_crdroid.patch`（工作流会自动优先使用该补丁）。
