@@ -11,8 +11,8 @@
 
 ## 核心特性
 
-- **精确底包对齐**：自动解析 crDroid 官方 `boot.img`，锁定对应的源码 commit 与 `UTS_RELEASE`（例如 `6.6.144-4k-g1b8fd033a51e`）。
-- **Root 方案（FinaSU v2.0.5 Built-In）**：集成 [LyraVoid/FinaSU](https://github.com/LyraVoid/FinaSU)，采用 `CONFIG_KSU_HOOK_SUSFS_INLINE=y` 后端，自带 FolkZygisk、Sui 与 NoMount；构建时自动从官方 Release APK 提取证书签名注入内核。
+- **精确底包对齐**：自动解析 crDroid 官方 `boot.img`，锁定对应的源码 commit 与 `UTS_RELEASE`（例如 `6.6.164-4k-g8dc24ab4282d`）。
+- **Root 方案（FinaSU v2.1.1 Built-In）**：集成 [LyraVoid/FinaSU](https://github.com/LyraVoid/FinaSU)，采用 `CONFIG_KSU_HOOK_SUSFS_INLINE=y` 后端，自带 FolkZygisk、Sui 与 NoMount；构建时自动从官方 Release APK 提取证书签名注入内核。
 - **隐蔽增强（SUSFS v2.4.0）**：集成 `simonpunk/susfs4ksu`（`gki-android15-6.6`）内核侧补丁，开启全部 SUSFS 子选项。
 - **无损重打包输出**：直接基于 Boot Header v4 重打包为 `boot-finasu.img`，支持 `fastboot flash boot` 直接刷入，不依赖第三方 Recovery。
 
@@ -22,8 +22,8 @@
 
 1. 打开仓库的 **Actions → Build crDroid 13 hummer FinaSU + SUSFS → Run workflow**。
 2. 填入参数：
-   - **`boot_img_url`**：填入当前所运行 crDroid 版本的官方 `YYYYMMDD-boot.img` 下载链接（如 `20261130-boot.img`）。
-   - **`finasu_tag`**：默认 `v2.0.5`（工作流会自动下载同版本配套 APK 并计算签名）。
+   - **`boot_img_url`**：填入当前所运行 crDroid 版本的官方 `YYYYMMDD-boot.img` 下载链接（如 `20261223-boot.img`）。
+   - **`finasu_tag`**：默认 `v2.1.1`（工作流会自动下载同版本配套 APK 并计算签名）。
    - **`susfs_commit`**：默认使用 FinaSU 官方验证过的 `simonpunk/susfs4ksu` 提交。
    - **`kernel_branch`**：默认 `17.0`。
 3. 构建完成后，下载 Artifact 压缩包，里面包含：
@@ -51,7 +51,7 @@
 若刷入后出现无法开机或驱动异常，进入 Fastboot 刷回原版 crDroid `YYYYMMDD-boot.img` 即可无损恢复：
 
 ```bash
-fastboot flash boot 20261130-boot.img
+fastboot flash boot 20261223-boot.img
 fastboot reboot
 ```
 

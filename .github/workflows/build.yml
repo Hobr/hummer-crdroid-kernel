@@ -6,11 +6,11 @@ on:
       boot_img_url:
         description: "crDroid 官方 YYYYMMDD-boot.img 下载直链"
         required: true
-        default: "https://sourceforge.net/projects/crdroid/files/hummer/13.x/recovery/20261130-boot.img/download"
+        default: "https://sourceforge.net/projects/crdroid/files/hummer/13.x/recovery/20261223-boot.img/download"
       finasu_tag:
         description: "LyraVoid/FinaSU 版本 tag"
         required: true
-        default: "v2.0.5"
+        default: "v2.1.1"
       susfs_commit:
         description: "simonpunk/susfs4ksu (gki-android15-6.6) 官方验证 commit"
         required: true
