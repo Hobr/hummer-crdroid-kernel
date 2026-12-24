@@ -28,8 +28,6 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
-    env:
-      WS_DIR: ${{ runner.temp }}/ws
     defaults:
       run:
         shell: bash
@@ -48,6 +46,8 @@ jobs:
       - name: Download crDroid boot.img & extract commit + config
         run: |
           set -euxo pipefail
+          export WS_DIR="${RUNNER_TEMP}/ws"
+          echo "WS_DIR=${WS_DIR}" >> "${GITHUB_ENV}"
           mkdir -p "${WS_DIR}" "${GITHUB_WORKSPACE}/artifacts" "${GITHUB_WORKSPACE}/_debug"
           curl -fSL --retry 5 "${{ inputs.boot_img_url }}" -o "${WS_DIR}/stock-boot.img"
 
